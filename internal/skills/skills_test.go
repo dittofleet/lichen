@@ -1,15 +1,18 @@
 package skills
 
 import (
+	"encoding/json"
 	"io"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"lichen/internal/config"
 	"lichen/internal/core"
 )
 
@@ -76,12 +79,16 @@ func TestLinkDirs(t *testing.T) {
 	claude := filepath.Join(home, ".claude", "skills")
 	codex := filepath.Join(home, ".codex", "skills")
 	gemini := filepath.Join(home, ".gemini", "config", "skills")
+	allThree := []string{claude, codex, gemini}
+	if antigravityUsesManifest {
+		allThree = []string{claude, codex}
+	}
 	cases := []struct {
 		harnesses, want []string
 	}{
 		{nil, nil},
 		{[]string{"claude"}, []string{claude}},
-		{[]string{"claude", "codex", "antigravity"}, []string{claude, codex, gemini}},
+		{[]string{"claude", "codex", "antigravity"}, allThree},
 		// Codex and Antigravity read the universal copy themselves.
 		{[]string{"universal"}, nil},
 		{[]string{"claude", "codex", "universal"}, []string{claude}},
@@ -247,9 +254,28 @@ func TestRun(t *testing.T) {
 	linked(claude, private, true)
 	expect(filepath.Join(codex, "both"), false)
 
+	// Antigravity skips junctions, so on Windows it gets a skills.json
+	// entry instead of links.
+	harness("claude", "antigravity")
+	gemini := filepath.Join(home, ".gemini", "config", "skills")
+	agyJSON, _ := antigravityManifestPath()
+	if antigravityUsesManifest {
+		expect(gemini, false)
+		var doc struct{ Entries []agySkillsEntry }
+		config.ReadJSON(agyJSON, &doc)
+		want := []agySkillsEntry{{filepath.ToSlash(private), []string{"both", "only"}}}
+		if !reflect.DeepEqual(doc.Entries, want) {
+			t.Errorf("skills.json entries = %v, want %v", doc.Entries, want)
+		}
+	} else {
+		linked(gemini, private, true)
+		expect(agyJSON, false)
+	}
+
 	// Universal moves the skills to ~/.agents/skills, which Codex reads
 	// itself and Claude Code doesn't.
 	harness("claude", "codex", "universal")
+	expect(agyJSON, false)
 	expect(filepath.Join(private, "both"), false)
 	linked(claude, agents, true)
 	expect(filepath.Join(codex, "both"), false)
@@ -338,4 +364,66 @@ func TestRun(t *testing.T) {
 	writeConfig("[\"me/skills\"]\nharnesses = [\"claude\"]\ninclude = [\"linux\"]\n[\"not a spec\"]\nharnesses = [\"claude\"]\ninclude = [\"linux\"]\n")
 	pass()
 	expect(filepath.Join(private, "both"), false)
+}
+
+// TestSyncAntigravityManifest checks lichen's skills.json entry is added,
+// updated in place and removed, leaving the rest of the file alone.
+func TestSyncAntigravityManifest(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	private := filepath.Join(home, "lichen", "skills")
+	p, _ := antigravityManifestPath()
+	ours := func(names string) string {
+		return `{"path": "` + filepath.ToSlash(private) + `", "include_only": [` + names + `]}`
+	}
+	user := `{"path": "/mine", "exclude": ["wip"]}`
+	cases := []struct {
+		name, before string
+		names        []string
+		after        string // "" for no file
+	}{
+		{"nothing to list", "", nil, ""},
+		{"added", "", []string{"a", "b"}, `{"entries": [` + ours(`"a", "b"`) + `]}`},
+		{"updated in place",
+			`{"inherits": [], "entries": [` + ours(`"a"`) + `, ` + user + `]}`, []string{"c"},
+			`{"inherits": [], "entries": [` + ours(`"c"`) + `, ` + user + `]}`},
+		{"removed", `{"entries": [` + user + `, ` + ours(`"a"`) + `]}`, nil, `{"entries": [` + user + `]}`},
+		{"last entry removed", `{"entries": [` + ours(`"a"`) + `]}`, nil, ""},
+	}
+	for _, c := range cases {
+		os.Remove(p)
+		if c.before != "" {
+			if err := config.WriteFile(p, []byte(c.before), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := syncAntigravityManifest(private, c.names); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+			continue
+		}
+		data, err := os.ReadFile(p)
+		if c.after == "" {
+			if err == nil {
+				t.Errorf("%s: left %s", c.name, data)
+			}
+			continue
+		}
+		var got, want any
+		json.Unmarshal(data, &got)
+		json.Unmarshal([]byte(c.after), &want)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %s, want %s", c.name, data, c.after)
+		}
+	}
+
+	// A file lichen can't read is left alone.
+	bad := `{"entries": "bad"}`
+	config.WriteFile(p, []byte(bad), 0o644)
+	if err := syncAntigravityManifest(private, []string{"a"}); err == nil {
+		t.Error("an unreadable skills.json passed")
+	}
+	if data, _ := os.ReadFile(p); string(data) != bad {
+		t.Errorf("unreadable skills.json changed to %s", data)
+	}
 }

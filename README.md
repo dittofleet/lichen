@@ -251,8 +251,10 @@ Nothing goes into a harness that isn't named, so a new repo needs
 | `universal`   | `~/.agents/skills`        |
 
 The skill there is a relative symlink (a junction on Windows) to one
-canonical copy in `~/.local/share/lichen/skills/<name>`. lichen never
-touches a skill it didn't install.
+canonical copy in `~/.local/share/lichen/skills/<name>`. On Windows,
+Antigravity skips junctions, so its skills are listed in
+`~/.gemini/config/skills.json` instead (other entries there are left
+alone). lichen never touches a skill it didn't install.
 
 `universal` is the shared dir that Codex, Antigravity and other tools
 read directly. A repo that names it keeps its canonical copies there

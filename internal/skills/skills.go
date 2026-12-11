@@ -75,7 +75,7 @@ type harness struct {
 var harnesses = []harness{
 	{"claude", []string{".claude", "skills"}, false},
 	{"codex", []string{".codex", "skills"}, true},
-	{"antigravity", []string{".gemini", "config", "skills"}, true},
+	{antigravity, []string{".gemini", "config", "skills"}, true},
 }
 
 // universal is the harness name for ~/.agents/skills, the dir every
@@ -100,6 +100,9 @@ func linkDirs(names []string) ([]string, error) {
 			continue
 		}
 		if h.readsUniversal && slices.Contains(names, universal) {
+			continue
+		}
+		if antigravityUsesManifest && h.name == antigravity {
 			continue
 		}
 		d, err := config.HomeJoin(h.dir...)
@@ -769,6 +772,19 @@ func run(env *core.Env, force bool) error {
 				os.RemoveAll(filepath.Join(root, cloneDirName(key)))
 			}
 			delete(man.Repos, key)
+		}
+	}
+	// skills.json is rewritten whole, so it waits with the removals.
+	if antigravityUsesManifest && !skipRemovals {
+		var agySkills []string
+		for _, name := range slices.Sorted(maps.Keys(man.Skills)) {
+			// Not just desired: a repo that failed this pass keeps its skills.
+			if sel := selections[man.Skills[name].Repo]; sel != nil && wantsAntigravityManifest(sel.harnesses) {
+				agySkills = append(agySkills, name)
+			}
+		}
+		if err := syncAntigravityManifest(private, agySkills); err != nil {
+			lg.Printf("skills: %v (leaving Antigravity skills.json alone)", err)
 		}
 	}
 	return man.save()
