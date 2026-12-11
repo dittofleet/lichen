@@ -8,6 +8,11 @@ import (
 	"syscall"
 )
 
+// antigravityUsesManifest is true on Windows because Antigravity skips
+// junctions, so lichen lists its Antigravity skills in
+// ~/.gemini/config/skills.json instead.
+const antigravityUsesManifest = true
+
 // makeLink links to a skill's canonical copy with a junction, as the
 // Vercel skills CLI does on Windows, where a symlink takes Developer Mode
 // or an administrator. A junction's target is always absolute.

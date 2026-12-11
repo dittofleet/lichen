@@ -7,6 +7,10 @@ import (
 	"path/filepath"
 )
 
+// antigravityUsesManifest is false on Unix, where Antigravity follows
+// symlinks in ~/.gemini/config/skills directly.
+const antigravityUsesManifest = false
+
 // makeLink links to a skill's canonical copy with a relative symlink,
 // exactly what the Vercel skills CLI would create.
 func makeLink(canonical, link string) error {
